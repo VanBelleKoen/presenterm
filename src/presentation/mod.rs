@@ -210,6 +210,7 @@ impl PresentationState {
 pub(crate) struct SlideBuilder {
     chunks: Vec<SlideChunk>,
     footer: Vec<RenderOperation>,
+    speaker_notes: Vec<String>,
 }
 
 impl SlideBuilder {
@@ -223,8 +224,15 @@ impl SlideBuilder {
         self
     }
 
+    pub(crate) fn speaker_notes(mut self, speaker_notes: Vec<String>) -> Self {
+        self.speaker_notes = speaker_notes;
+        self
+    }
+
     pub(crate) fn build(self) -> Slide {
-        Slide::new(self.chunks, self.footer)
+        let mut slide = Slide::new(self.chunks, self.footer);
+        slide.speaker_notes = self.speaker_notes;
+        slide
     }
 }
 
@@ -237,11 +245,16 @@ pub(crate) struct Slide {
     chunks: Vec<SlideChunk>,
     footer: Vec<RenderOperation>,
     visible_chunks: usize,
+    speaker_notes: Vec<String>,
 }
 
 impl Slide {
     pub(crate) fn new(chunks: Vec<SlideChunk>, footer: Vec<RenderOperation>) -> Self {
-        Self { chunks, footer, visible_chunks: 1 }
+        Self { chunks, footer, visible_chunks: 1, speaker_notes: Vec::new() }
+    }
+
+    pub(crate) fn speaker_notes(&self) -> &[String] {
+        &self.speaker_notes
     }
 
     pub(crate) fn iter_operations(&self) -> impl Iterator<Item = &RenderOperation> + Clone {

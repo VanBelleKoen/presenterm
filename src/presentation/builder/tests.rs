@@ -93,6 +93,27 @@ fn speaker_notes_slides_match_presentation_slides() {
 }
 
 #[test]
+fn speaker_notes_are_preserved_on_their_slides() {
+    let input = "
+# one
+
+<!-- speaker_note: first note -->
+<!-- speaker_note: second note -->
+
+# two
+
+<!-- speaker_note: third slide note -->
+";
+    let options = PresentationBuilderOptions { h1_slide_titles: true, implicit_slide_ends: true, ..Default::default() };
+    let presentation = Test::new(input).options(options).build();
+    let notes = presentation.iter_slides().map(|slide| slide.speaker_notes().to_vec()).collect::<Vec<_>>();
+    assert_eq!(
+        notes,
+        vec![vec![String::from("first note"), String::from("second note")], vec![String::from("third slide note")]]
+    );
+}
+
+#[test]
 fn parse_front_matter_strict() {
     let options = PresentationBuilderOptions { strict_front_matter_parsing: false, ..Default::default() };
     let elements = vec![MarkdownElement::FrontMatter("potato: yes".into())];

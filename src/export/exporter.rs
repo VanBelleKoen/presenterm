@@ -343,6 +343,15 @@ pub enum ExportError {
     #[error("weasyprint not found")]
     WeasyprintMissing,
 
+    #[error("PDF has {pages} pages for {slides} presentation slides")]
+    PdfPageCount { slides: usize, pages: usize },
+
+    #[error("PDF page has an invalid annotations entry")]
+    InvalidPdfAnnotations,
+
+    #[error("processing PDF: {0}")]
+    Pdf(#[from] lopdf::Error),
+
     #[error("processing theme: {0}")]
     ProcessingTheme(#[from] ProcessingThemeError),
 

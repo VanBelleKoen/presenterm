@@ -25,6 +25,10 @@ impl PresentationBuilder<'_, '_> {
             }
         };
 
+        if let CommentCommand::SpeakerNote(note) = &command {
+            self.slide_state.speaker_notes.push(note.clone());
+        }
+
         if self.options.render_speaker_notes_only {
             self.process_comment_command_speaker_notes_mode(command);
         } else {

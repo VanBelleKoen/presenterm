@@ -14,6 +14,7 @@ use crate::{
     },
     tools::ThirdPartyTools,
 };
+use lopdf::{Dictionary, Document, Object, StringFormat};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -99,6 +100,7 @@ impl ContentManager {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum OutputFormat {
     Pdf,
     Html,
@@ -110,6 +112,7 @@ pub(crate) struct ExportRenderer {
     dimensions: WindowSize,
     html_body: String,
     background_color: Option<String>,
+    speaker_notes: Vec<Option<String>>,
 }
 
 impl ExportRenderer {
@@ -120,11 +123,15 @@ impl ExportRenderer {
             dimensions,
             html_body: "".to_string(),
             background_color: None,
+            speaker_notes: Vec::new(),
             output_format: output_type,
         }
     }
 
     pub(crate) fn process_slide(&mut self, slide: Slide) -> Result<(), ExportError> {
+        let notes = slide.speaker_notes().join("\n\n");
+        self.speaker_notes.push((!notes.is_empty()).then_some(notes));
+
         let mut terminal = VirtualTerminal::new(self.dimensions, Default::default());
         let engine = RenderEngine::new(&mut terminal, self.dimensions, Default::default());
         engine.render(slide.iter_operations())?;
@@ -263,6 +270,7 @@ let originalHeight = {height};
                     output_path.to_string_lossy().as_ref(),
                 ])
                 .run()?;
+                Self::add_speaker_note_annotations(output_path, &self.speaker_notes, self.dimensions)?;
             }
             OutputFormat::Html => {
                 fs::write(output_path, html.as_bytes())?;
@@ -270,6 +278,66 @@ let originalHeight = {height};
         }
 
         Ok(())
+    }
+
+    fn add_speaker_note_annotations(
+        output_path: &Path,
+        speaker_notes: &[Option<String>],
+        dimensions: WindowSize,
+    ) -> Result<(), ExportError> {
+        let mut document = Document::load(output_path)?;
+        let pages = document.get_pages();
+        if pages.len() != speaker_notes.len() {
+            return Err(ExportError::PdfPageCount { slides: speaker_notes.len(), pages: pages.len() });
+        }
+
+        let width = (dimensions.columns as f64 * FONT_SIZE as f64 * FONT_SIZE_WIDTH).ceil() * 0.75;
+        let height = dimensions.rows as f64 * LINE_HEIGHT as f64 * 0.75;
+        for (slide_index, (page_id, notes)) in pages.into_values().zip(speaker_notes).enumerate() {
+            let Some(notes) = notes else {
+                continue;
+            };
+            let annotation = Dictionary::from_iter([
+                ("Type", Object::Name(b"Annot".to_vec())),
+                ("Subtype", Object::Name(b"Text".to_vec())),
+                (
+                    "Rect",
+                    Object::Array(vec![
+                        Object::Real((width - 30.0) as f32),
+                        Object::Real((height - 30.0) as f32),
+                        Object::Real((width - 10.0) as f32),
+                        Object::Real((height - 10.0) as f32),
+                    ]),
+                ),
+                ("Contents", Self::pdf_text(notes)),
+                ("T", Self::pdf_text("presenterm")),
+                ("Name", Object::Name(b"Comment".to_vec())),
+                ("C", Object::Array(vec![Object::Real(1.0), Object::Real(0.9), Object::Real(0.2)])),
+                ("F", Object::Integer(4)),
+                ("P", Object::Reference(page_id)),
+                ("NM", Self::pdf_text(&format!("presenterm-speaker-note-{}", slide_index + 1))),
+            ]);
+            let annotation_id = document.add_object(annotation);
+            let existing_annotations = document.get_dictionary(page_id)?.get(b"Annots").ok().cloned();
+            let mut annotations = match existing_annotations {
+                Some(Object::Array(annotations)) => annotations,
+                Some(Object::Reference(annotations_id)) => document.get_object(annotations_id)?.as_array()?.clone(),
+                Some(_) => return Err(ExportError::InvalidPdfAnnotations),
+                None => Vec::new(),
+            };
+            annotations.push(Object::Reference(annotation_id));
+            document.get_dictionary_mut(page_id)?.set("Annots", Object::Array(annotations));
+        }
+        document.save(output_path)?;
+        Ok(())
+    }
+
+    fn pdf_text(value: &str) -> Object {
+        let mut encoded = vec![0xfe, 0xff];
+        for character in value.encode_utf16() {
+            encoded.extend_from_slice(&character.to_be_bytes());
+        }
+        Object::String(encoded, StringFormat::Hexadecimal)
     }
 
     fn font_configs(config: &ExportFontsConfig) -> FontConfig {
@@ -298,6 +366,72 @@ let originalHeight = {height};
         font-style: {style};
     }}"
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speaker_notes_are_saved_as_pdf_comment_annotations() {
+        let mut document = Document::with_version("1.7");
+        let pages_id = document.new_object_id();
+        let page_id = document.new_object_id();
+        let catalog_id = document.new_object_id();
+
+        document.set_object(
+            page_id,
+            Dictionary::from_iter([
+                ("Type", Object::Name(b"Page".to_vec())),
+                ("Parent", Object::Reference(pages_id)),
+                (
+                    "MediaBox",
+                    Object::Array(vec![
+                        Object::Integer(0),
+                        Object::Integer(0),
+                        Object::Integer(400),
+                        Object::Integer(300),
+                    ]),
+                ),
+                ("Resources", Dictionary::new().into()),
+            ]),
+        );
+        document.set_object(
+            pages_id,
+            Dictionary::from_iter([
+                ("Type", Object::Name(b"Pages".to_vec())),
+                ("Kids", Object::Array(vec![Object::Reference(page_id)])),
+                ("Count", Object::Integer(1)),
+            ]),
+        );
+        document.set_object(
+            catalog_id,
+            Dictionary::from_iter([
+                ("Type", Object::Name(b"Catalog".to_vec())),
+                ("Pages", Object::Reference(pages_id)),
+            ]),
+        );
+        document.trailer.set("Root", Object::Reference(catalog_id));
+
+        let pdf = tempfile::NamedTempFile::new().unwrap();
+        document.save(pdf.path()).unwrap();
+
+        ExportRenderer::add_speaker_note_annotations(
+            pdf.path(),
+            &[Some("Speaker note: café".to_string())],
+            WindowSize { rows: 30, columns: 80, width: 0, height: 0 },
+        )
+        .unwrap();
+
+        let document = Document::load(pdf.path()).unwrap();
+        let page = document.get_pages().values().next().copied().unwrap();
+        let annotations = document.get_dictionary(page).unwrap().get(b"Annots").unwrap().as_array().unwrap();
+        let annotation_id = annotations[0].as_reference().unwrap();
+        let annotation = document.get_object(annotation_id).unwrap().as_dict().unwrap();
+        assert_eq!(annotation.get(b"Subtype").unwrap().as_name().unwrap(), b"Text");
+        assert_eq!(annotation.get(b"Name").unwrap().as_name().unwrap(), b"Comment");
+        assert_eq!(annotation.get(b"Contents").unwrap(), &ExportRenderer::pdf_text("Speaker note: café"));
     }
 }
 

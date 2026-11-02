@@ -617,7 +617,8 @@ impl<'a, 'b> PresentationBuilder<'a, 'b> {
         let chunks = mem::take(&mut self.slide_chunks);
 
         if !self.slide_state.skip_slide {
-            let builder = SlideBuilder::default().chunks(chunks);
+            let speaker_notes = mem::take(&mut self.slide_state.speaker_notes);
+            let builder = SlideBuilder::default().chunks(chunks).speaker_notes(speaker_notes);
             self.index_builder
                 .add_title(self.slide_state.title.take().unwrap_or_else(|| Text::from("<no title>").into()));
 
@@ -708,6 +709,7 @@ struct SlideState {
     font_size: Option<u8>,
     alignment: Option<Alignment>,
     skip_slide: bool,
+    speaker_notes: Vec<String>,
     last_layout_comment: Option<FileSourcePosition>,
 }
 

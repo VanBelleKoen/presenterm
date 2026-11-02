@@ -32,6 +32,13 @@ want the output file to be written to.
 > uv run --with weasyprint presenterm --export-pdf examples/demo.md
 > ```
 
+Slides with speaker notes include a clickable comment icon in the top-right corner of their PDF page. Open the
+comment in a PDF viewer to read the note. Add notes with the `speaker_note` comment command:
+
+```markdown
+<!-- speaker_note: Remind the audience about this point. -->
+```
+
 ## HTML
 
 Similarly, using the `--export-html` parameter allows generating a single self contained HTML file that contains all 
@@ -48,4 +55,3 @@ like for PDF exports.
 
 See the [settings page](../configuration/settings.md#presentation-exports) to see all the configurable behavior around 
 presentation exports.
-

@@ -192,6 +192,14 @@
             }
           ]
         },
+        "pptx": {
+          "description": "The PowerPoint specific export configs.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PptxExportConfig"
+            }
+          ]
+        },
         "snippets": {
           "description": "The policy for executable snippets when exporting.",
           "allOf": [
@@ -691,6 +699,24 @@
       "properties": {
         "fonts": {
           "description": "The path to the font file to be used.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ExportFontsConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "PptxExportConfig": {
+      "description": "The PowerPoint export specific configs.",
+      "type": "object",
+      "properties": {
+        "fonts": {
+          "description": "The fonts to be used instead of the bundled one.",
           "anyOf": [
             {
               "$ref": "#/definitions/ExportFontsConfig"

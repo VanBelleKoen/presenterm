@@ -14,6 +14,10 @@ pub(crate) struct RawImage {
 }
 
 impl RawImage {
+    pub(crate) fn contents(&self) -> &[u8] {
+        &self.contents
+    }
+
     pub(crate) fn to_inline_html(&self) -> String {
         let mime_type = self.format.to_mime_type();
         let data = STANDARD.encode(&self.contents);

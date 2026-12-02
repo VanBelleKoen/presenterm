@@ -1,8 +1,12 @@
 use crate::{
     MarkdownParser, Resources,
     code::execute::SnippetExecutor,
-    config::{KeyBindingsConfig, PauseExportPolicy, PdfExportConfig, SnippetsExportPolicy},
-    export::output::{ExportRenderer, OutputFormat},
+    config::{KeyBindingsConfig, PauseExportPolicy, PdfExportConfig, PptxExportConfig, SnippetsExportPolicy},
+    export::{
+        output::{ExportRenderer, OutputFormat},
+        pptx::{PptxSlide, PptxWriter},
+        raster::{SlideFonts, SlideRasterizer},
+    },
     markdown::text_style::Color,
     presentation::{
         Presentation,
@@ -11,10 +15,14 @@ use crate::{
     },
     render::{
         RenderError,
+        engine::RenderEngine,
         operation::{AsRenderOperations, PollableState, RenderOperation},
         properties::WindowSize,
     },
-    terminal::image::printer::{ImagePrinter, ImageRegistry},
+    terminal::{
+        image::printer::{ImagePrinter, ImageRegistry},
+        virt::VirtualTerminal,
+    },
     theme::{ProcessingThemeError, raw::PresentationTheme},
     third_party::ThirdPartyRender,
     tools::{ExecutionError, ThirdPartyTools},
@@ -25,14 +33,19 @@ use crossterm::{
     style::{Print, PrintStyledContent, Stylize},
     terminal::{Clear, ClearType},
 };
-use image::ImageError;
+use image::{ImageError, ImageFormat};
 use std::{
-    fs, io,
+    fs::{self, File},
+    io::{self, Cursor, Write},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
 use tempfile::TempDir;
+
+// The size in pixels of the images used for every slide in PowerPoint exports.
+const PPTX_IMAGE_WIDTH: u16 = 1920;
+const PPTX_IMAGE_HEIGHT: u16 = 1080;
 
 pub enum OutputDirectory {
     Temporary(TempDir),
@@ -58,7 +71,7 @@ impl OutputDirectory {
     }
 }
 
-/// Allows exporting presentations into PDF.
+/// Allows exporting presentations into PDF, HTML, and PowerPoint.
 pub struct Exporter<'a> {
     parser: MarkdownParser<'a>,
     default_theme: &'a PresentationTheme,
@@ -114,12 +127,7 @@ impl<'a> Exporter<'a> {
         }
     }
 
-    fn build_renderer(
-        &mut self,
-        presentation_path: &Path,
-        output_directory: OutputDirectory,
-        renderer: OutputFormat,
-    ) -> Result<ExportRenderer, ExportError> {
+    fn build_presentation(&mut self, presentation_path: &Path) -> Result<Presentation, ExportError> {
         let mut presentation = PresentationBuilder::new(
             self.default_theme,
             self.resources.clone(),
@@ -134,20 +142,27 @@ impl<'a> Exporter<'a> {
         .build(presentation_path)?;
         Self::validate_theme_colors(&presentation)?;
 
-        let mut render = ExportRenderer::new(self.dimensions, output_directory, renderer);
         Self::log("waiting for images to be generated and code to be executed, if any...")?;
         match self.snippet_policy {
             SnippetsExportPolicy::Parallel => Self::wait_async_renders_parallel(&mut presentation)?,
             SnippetsExportPolicy::Sequential => Self::wait_async_renders_sequential(&mut presentation)?,
         };
+        Ok(presentation)
+    }
 
+    fn build_renderer(
+        &mut self,
+        presentation_path: &Path,
+        output_directory: OutputDirectory,
+        renderer: OutputFormat,
+    ) -> Result<ExportRenderer, ExportError> {
+        let presentation = self.build_presentation(presentation_path)?;
+        let mut render = ExportRenderer::new(self.dimensions, output_directory, renderer);
         for (index, slide) in presentation.into_slides().into_iter().enumerate() {
             let index = index + 1;
             Self::log(&format!("processing slide {index}..."))?;
             render.process_slide(slide)?;
         }
-        Self::log("invoking weasyprint...")?;
-
         Ok(render)
     }
 
@@ -169,6 +184,7 @@ impl<'a> Exporter<'a> {
         Self::log("weasyprint installation found")?;
 
         let render = self.build_renderer(presentation_path, output_directory, OutputFormat::Pdf)?;
+        Self::log("invoking weasyprint...")?;
 
         let pdf_path = match output_path {
             Some(path) => path.to_path_buf(),
@@ -214,6 +230,69 @@ impl<'a> Exporter<'a> {
             )
         )?;
         Ok(())
+    }
+
+    /// Export the given presentation into PowerPoint.
+    ///
+    /// Every slide is rasterized into an image that covers an entire 16:9 slide.
+    pub fn export_pptx(
+        mut self,
+        presentation_path: &Path,
+        output_path: Option<&Path>,
+        config: PptxExportConfig,
+    ) -> Result<(), ExportError> {
+        // Pauses can't be represented in a static image so each pause starts a new slide.
+        self.options.pause_create_new_slide = true;
+        self.dimensions = Self::widescreen_dimensions(self.dimensions.rows);
+        println!(
+            "exporting using rows={}, columns={}, width={}, height={}",
+            self.dimensions.rows, self.dimensions.columns, self.dimensions.width, self.dimensions.height
+        );
+
+        let fonts = match &config.fonts {
+            Some(fonts) => SlideFonts::load(fonts)?,
+            None => SlideFonts::bundled(),
+        };
+        let rasterizer = SlideRasterizer::new(fonts, self.dimensions);
+        let presentation = self.build_presentation(presentation_path)?;
+        let mut slides = Vec::new();
+        for (index, slide) in presentation.into_slides().into_iter().enumerate() {
+            Self::log(&format!("processing slide {}...", index + 1))?;
+            let notes = slide.speaker_notes().join("\n\n");
+            let mut terminal = VirtualTerminal::new(self.dimensions, Default::default());
+            let engine = RenderEngine::new(&mut terminal, self.dimensions, Default::default());
+            engine.render(slide.iter_operations())?;
+
+            let image = rasterizer.rasterize(&terminal.into_contents())?;
+            let mut encoded = Vec::new();
+            image.write_to(&mut Cursor::new(&mut encoded), ImageFormat::Png)?;
+            slides.push(PptxSlide { image: encoded, notes: (!notes.is_empty()).then_some(notes) });
+        }
+
+        let output_path = match output_path {
+            Some(path) => path.to_path_buf(),
+            None => presentation_path.with_extension("pptx"),
+        };
+        Self::log("writing presentation...")?;
+        let title = presentation_path.file_stem().map(|stem| stem.to_string_lossy()).unwrap_or_default();
+        let mut file = PptxWriter::new(File::create(&output_path)?).write(&title, &slides)?;
+        file.flush()?;
+
+        execute!(
+            io::stdout(),
+            PrintStyledContent(
+                format!("output file is at {}\n", output_path.display()).stylize().with(Color::Green.into())
+            )
+        )?;
+        Ok(())
+    }
+
+    // Get the dimensions to use so that a slide fills an entire 16:9 slide.
+    //
+    // Cells are twice as tall as they are wide, so a 16:9 slide needs 32 columns every 9 rows.
+    fn widescreen_dimensions(rows: u16) -> WindowSize {
+        let columns = (rows as f64 * 32.0 / 9.0).round() as u16;
+        WindowSize { rows, columns, width: PPTX_IMAGE_WIDTH, height: PPTX_IMAGE_HEIGHT }
     }
 
     fn wait_async_renders_parallel(presentation: &mut Presentation) -> Result<(), ExportError> {
@@ -352,6 +431,12 @@ pub enum ExportError {
     #[error("processing PDF: {0}")]
     Pdf(#[from] lopdf::Error),
 
+    #[error("writing PowerPoint file: {0}")]
+    Zip(#[from] zip::result::ZipError),
+
+    #[error("invalid font file: {}", .0.display())]
+    InvalidFont(PathBuf),
+
     #[error("processing theme: {0}")]
     ProcessingTheme(#[from] ProcessingThemeError),
 
@@ -368,5 +453,20 @@ struct RenderMany(Vec<RenderOperation>);
 impl AsRenderOperations for RenderMany {
     fn as_render_operations(&self, _: &WindowSize) -> Vec<RenderOperation> {
         self.0.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case(45, 160)]
+    #[case(9, 32)]
+    #[case(40, 142)]
+    fn widescreen_dimensions(#[case] rows: u16, #[case] columns: u16) {
+        let dimensions = Exporter::widescreen_dimensions(rows);
+        assert_eq!(dimensions, WindowSize { rows, columns, width: 1920, height: 1080 });
     }
 }

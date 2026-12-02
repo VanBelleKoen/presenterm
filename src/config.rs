@@ -594,6 +594,10 @@ pub struct ExportConfig {
     /// The PDF specific export configs.
     #[serde(default)]
     pub pdf: PdfExportConfig,
+
+    /// The PowerPoint specific export configs.
+    #[serde(default)]
+    pub pptx: PptxExportConfig,
 }
 
 /// The policy for pauses when exporting.
@@ -640,6 +644,15 @@ pub struct ExportDimensionsConfig {
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct PdfExportConfig {
     /// The path to the font file to be used.
+    pub fonts: Option<ExportFontsConfig>,
+}
+
+/// The PowerPoint export specific configs.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub struct PptxExportConfig {
+    /// The fonts to be used instead of the bundled one.
     pub fonts: Option<ExportFontsConfig>,
 }
 

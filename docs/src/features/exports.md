@@ -1,6 +1,6 @@
 # Exporting presentations
 
-Presentations can be exported to PDF and HTML, to allow easily sharing the slide deck at the end of a presentation.
+Presentations can be exported to PDF, HTML, and PowerPoint, to allow easily sharing the slide deck at the end of a presentation.
 
 ## PDF
 
@@ -50,6 +50,29 @@ presenterm --export-html examples/demo.md
 
 The output file will be placed in `examples/demo.html` but this behavior can be configured via the `--output` flag just 
 like for PDF exports.
+
+## PowerPoint
+
+Using the `--export-pptx` parameter generates a PowerPoint (`.pptx`) file that can be opened in PowerPoint, Keynote, 
+Google Slides, and LibreOffice Impress. Like HTML exports, this requires no extra dependencies:
+
+```bash
+presenterm --export-pptx examples/demo.md
+```
+
+The output file will be placed in `examples/demo.pptx`, and just like other exports this can be configured via the 
+`--output` flag.
+
+Every slide is rendered into a single 1920x1080 image that covers the entire 16:9 slide, so the result looks exactly 
+like the presentation but the text in it can't be edited. A few things behave differently from the other exports:
+
+* The number of columns is always chosen so that the presentation fills a 16:9 slide. Only the number of rows, either 
+  taken from your terminal or from `export.dimensions`, is used.
+* Every pause starts a new slide, regardless of what `export.pauses` is set to.
+* Speaker notes are placed in each slide's notes, which you can see in PowerPoint's notes pane and presenter view.
+* Text is drawn using the bundled [JetBrains Mono](https://www.jetbrains.com/lp/mono/) font. Characters that it 
+  doesn't contain, like emojis, are drawn as an empty box. See the 
+  [settings page](../configuration/settings.md#powerpoint-font) to use a different font.
 
 # Configurable behavior
 

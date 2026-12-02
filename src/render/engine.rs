@@ -227,8 +227,14 @@ where
             })
             .copied()
             .collect();
-        let last_content_operation =
-            content_operations.iter().rposition(|operation| !matches!(operation, RenderOperation::RenderLineBreak));
+        // Dynamic operations (e.g. code block lines) carry their own line breaks, so expand them
+        // into the operations they produce before measuring.
+        let mut expanded = Vec::new();
+        Self::expand_dynamic_operations(&content_operations, &current.dimensions, &mut expanded);
+        let content_operations: Vec<_> = expanded.iter().collect();
+        let last_content_operation = content_operations
+            .iter()
+            .rposition(|operation| !matches!(operation, RenderOperation::RenderLineBreak | RenderOperation::SetColors(_)));
         let content_rows = last_content_operation
             .map(|last| self.measure_rows(&content_operations[..=last], &current.dimensions) + 1)
             .unwrap_or(1) as u16;
@@ -236,6 +242,28 @@ where
         let center_row = center_row.saturating_add(current.start_row);
         self.terminal.execute(&TerminalCommand::MoveToRow(center_row))?;
         Ok(())
+    }
+
+    /// Replace dynamic and async operations with the operations they generate, recursively.
+    fn expand_dynamic_operations(
+        operations: &[&RenderOperation],
+        dimensions: &WindowSize,
+        output: &mut Vec<RenderOperation>,
+    ) {
+        for operation in operations {
+            let generated = match operation {
+                RenderOperation::RenderDynamic(generator) | RenderOperation::RenderDynamicTopLevel(generator) => {
+                    generator.as_render_operations(dimensions)
+                }
+                RenderOperation::RenderAsync(generator) => generator.as_render_operations(dimensions),
+                other => {
+                    output.push((*other).clone());
+                    continue;
+                }
+            };
+            let generated: Vec<_> = generated.iter().collect();
+            Self::expand_dynamic_operations(&generated, dimensions, output);
+        }
     }
 
     /// Estimate how many rows the given operations take up when rendered in a rect of the given

@@ -354,7 +354,7 @@ d2:
 
 # Presentation exports
 
-The configurations that affect PDF and HTML exports.
+The configurations that affect PDF, HTML, and PowerPoint exports.
 
 ## Export size
 
@@ -396,6 +396,21 @@ The PDF export can be configured to use a specific font installed in your system
 ```yaml
 export:
   pdf:
+    fonts:
+      normal: /usr/share/fonts/truetype/tlwg/TlwgMono.ttf
+      italic: /usr/share/fonts/truetype/tlwg/TlwgMono-Oblique.ttf
+      bold: /usr/share/fonts/truetype/tlwg/TlwgMono-Bold.ttf
+      bold_italic: /usr/share/fonts/truetype/tlwg/TlwgMono-BoldOblique.ttf
+```
+
+## PowerPoint font
+
+The PowerPoint export uses a bundled font by default. Use the following keys to use a different one instead. Any 
+variant that isn't specified falls back to the `normal` one:
+
+```yaml
+export:
+  pptx:
     fonts:
       normal: /usr/share/fonts/truetype/tlwg/TlwgMono.ttf
       italic: /usr/share/fonts/truetype/tlwg/TlwgMono-Oblique.ttf

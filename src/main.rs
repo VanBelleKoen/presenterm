@@ -82,11 +82,15 @@ struct Cli {
     #[clap(short = 'E', long, group = "export")]
     export_html: bool,
 
+    /// Export the presentation as a PowerPoint (.pptx) file rather than displaying it.
+    #[clap(long, group = "export")]
+    export_pptx: bool,
+
     /// The path in which to store temporary files used when exporting.
     #[clap(long, requires = "export")]
     export_temporary_path: Option<PathBuf>,
 
-    /// The output path for the exported PDF.
+    /// The output path for the exported presentation.
     #[clap(short = 'o', long = "output", requires = "export")]
     export_output: Option<PathBuf>,
 
@@ -151,6 +155,12 @@ struct Cli {
     /// List all available comment commands.
     #[clap(long, group = "target")]
     list_comment_commands: bool,
+}
+
+impl Cli {
+    fn is_exporting(&self) -> bool {
+        self.export_pdf || self.export_html || self.export_pptx
+    }
 }
 
 fn create_splash() -> String {
@@ -237,7 +247,7 @@ impl CoreComponents {
 
         let default_theme = Self::load_default_theme(&config, &themes, cli);
         let force_default_theme = cli.theme.is_some();
-        let present_mode = match (cli.present, cli.export_pdf) {
+        let present_mode = match (cli.present, cli.export_pdf || cli.export_pptx) {
             (true, _) | (_, true) => PresentMode::Presentation,
             (false, false) => PresentMode::Development,
         };
@@ -291,7 +301,7 @@ impl CoreComponents {
     }
 
     fn select_graphics_mode(cli: &Cli, config: &Config) -> GraphicsMode {
-        if cli.export_pdf | cli.export_html {
+        if cli.is_exporting() {
             GraphicsMode::Raw
         } else {
             cli.image_protocol.as_ref().unwrap_or(&config.defaults.image_protocol).into()
@@ -451,7 +461,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     // Disable this so we don't mess things up when exporting.
-    if cli.export_pdf || cli.export_html {
+    if cli.is_exporting() {
         TerminalEmulator::disable_capability_detection();
     }
 
@@ -477,7 +487,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     if cli.validate_snippets {
         builder_options.validate_snippets = cli.validate_snippets;
     }
-    if cli.export_pdf || cli.export_html {
+    if cli.is_exporting() {
         let dimensions = match config.export.dimensions {
             Some(dimensions) => WindowSize {
                 rows: dimensions.rows,
@@ -500,14 +510,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             config.export.pauses,
             config.export.snippets,
         );
-        let output_directory = match cli.export_temporary_path {
-            Some(path) => OutputDirectory::external(path),
-            None => OutputDirectory::temporary(),
-        }?;
-        if cli.export_pdf {
-            exporter.export_pdf(&path, output_directory, cli.export_output.as_deref(), config.export.pdf)?;
+        if cli.export_pptx {
+            exporter.export_pptx(&path, cli.export_output.as_deref(), config.export.pptx)?;
         } else {
-            exporter.export_html(&path, output_directory, cli.export_output.as_deref())?;
+            let output_directory = match cli.export_temporary_path {
+                Some(path) => OutputDirectory::external(path),
+                None => OutputDirectory::temporary(),
+            }?;
+            if cli.export_pdf {
+                exporter.export_pdf(&path, output_directory, cli.export_output.as_deref(), config.export.pdf)?;
+            } else {
+                exporter.export_html(&path, output_directory, cli.export_output.as_deref())?;
+            }
         }
     } else {
         let mut command_listener = CommandListener::new(config.bindings.clone())?;

@@ -981,6 +981,32 @@ mod tests {
         assert_eq!(ops, expected);
     }
 
+    #[derive(Debug)]
+    struct DynamicLine;
+
+    impl AsRenderOperations for DynamicLine {
+        fn as_render_operations(&self, _: &WindowSize) -> Vec<RenderOperation> {
+            vec![
+                RenderOperation::RenderText { line: "x".into(), alignment: Alignment::Left { margin: Margin::Fixed(0) } },
+                RenderOperation::RenderLineBreak,
+            ]
+        }
+    }
+
+    #[test]
+    fn vertical_center_counts_dynamic_lines() {
+        // Code blocks are rendered as one dynamic operation per line, each carrying its own line
+        // break, followed by a color reset.
+        let mut operations = vec![RenderOperation::JumpToVerticalCenter];
+        for _ in 0..4 {
+            operations.push(RenderOperation::RenderDynamic(std::rc::Rc::new(DynamicLine)));
+        }
+        operations.push(RenderOperation::SetColors(Default::default()));
+        let ops = render(&operations);
+        // 4 rows of content in a 100 row window
+        assert_eq!(ops.iter().find(|i| matches!(i, Instruction::MoveToRow(_))), Some(&Instruction::MoveToRow(48)));
+    }
+
     // print the same 2x2 image with all size configs, they should all yield the same
     #[rstest]
     #[case::shrink(ImageSize::ShrinkIfNeeded)]
